@@ -357,9 +357,9 @@ body{background:#f4f1ef}
 const A = { t:null, settings:null, products:[], orders:[], statuses:[], tab:'orders', fStatus:'', fPick:'', fQ:'', openNo:null,
   dBy:'created', dFrom:'', dTo:'', showItems:false };
 const ls = {
-  get(k){ try{ return sessionStorage.getItem(k); }catch(e){ return null; } },
-  set(k, v){ try{ sessionStorage.setItem(k, v); }catch(e){} },
-  del(k){ try{ sessionStorage.removeItem(k); }catch(e){} }
+  get(k){ try{ return sessionStorage.getItem(k) || localStorage.getItem(k); }catch(e){ return null; } },
+  set(k, v, keep){ try{ (keep ? localStorage : sessionStorage).setItem(k, v); }catch(e){} },
+  del(k){ try{ sessionStorage.removeItem(k); localStorage.removeItem(k); }catch(e){} }
 };
 
 function openPanel(title, body, foot){
@@ -383,29 +383,35 @@ function renderLogin(msg){
   $('#app').innerHTML = `
   <div class="login">
     <h1>Better:me藥局｜後台</h1>
-    <label class="field"><span>管理密碼</span><input id="lp" type="password" autocomplete="current-password"></label>
+    <form id="lf" onsubmit="return false">
+    <label class="field"><span>帳號</span><input id="lu" name="username" autocomplete="username" autocapitalize="off" value="${esc((()=>{try{return localStorage.getItem('rx_adm_user')||''}catch(e){return ''}})())}"></label>
+    <label class="field"><span>密碼</span><input id="lp" name="password" type="password" autocomplete="current-password"></label>
+    <label style="display:flex;align-items:center;gap:8px;font-size:14px;margin:4px 0 6px"><input id="lk" type="checkbox" checked> 記住我（30 天內不用再登入）</label>
+    </form>
     <div id="le" style="color:var(--red);font-size:13px;min-height:20px">${esc(msg || '')}</div>
     <button class="btn block" id="lb">登入</button>
-    <button class="btn ghost block" id="lc" style="margin-top:8px">更換／設定管理密碼</button>
+    <button class="btn ghost block" id="lc" style="margin-top:8px">更換密碼</button>
   </div>`;
   const go = async () => {
     $('#lb').disabled = true;
-    try{ const r = await api('admin_login', $('#lp').value); A.t = r.token; ls.set('rx_adm', r.token); await load(); }
-    catch(e){
-      if (e.message === 'NEED_SETUP') return renderPwSetup(true);
-      $('#le').textContent = e.message; $('#lb').disabled = false;
-    }
+    const keep = $('#lk').checked;
+    try{ const r = await api('admin_login', $('#lu').value, $('#lp').value, keep); A.t = r.token; ls.del('rx_adm'); ls.set('rx_adm', r.token, keep);
+      try{ localStorage.setItem('rx_adm_user', r.username); }catch(e){}
+      await load(); }
+    catch(e){ $('#le').textContent = e.message; $('#lb').disabled = false; }
   };
+  if ($('#lu').value) $('#lp').focus(); else $('#lu').focus();
   $('#lb').onclick = go; $('#lp').onkeydown = e => { if (e.key === 'Enter') go(); };
-  $('#lc').onclick = () => renderPwSetup(false);
+  $('#lc').onclick = () => renderPwSetup();
 }
 
-// 設定或更換管理密碼（第一次用「設定碼」，之後用舊密碼）
-function renderPwSetup(first){
+// 更換自己帳號的密碼
+function renderPwSetup(){
   $('#app').innerHTML = `
   <div class="login">
-    <h1>${first ? '設定管理密碼' : '更換管理密碼'}</h1>
-    <label class="field"><span>${first ? '設定碼（Claude 提供）' : '目前的密碼'}</span><input id="sp0" type="password" autocomplete="${first ? 'one-time-code' : 'current-password'}"></label>
+    <h1>更換密碼</h1>
+    <label class="field"><span>帳號</span><input id="su" autocomplete="username" autocapitalize="off" value="${esc($('#lu') ? $('#lu').value : '')}"></label>
+    <label class="field"><span>目前的密碼</span><input id="sp0" type="password" autocomplete="current-password"></label>
     <label class="field"><span>新密碼（至少 8 碼）</span><input id="sp1" type="password" autocomplete="new-password"></label>
     <label class="field"><span>再輸入一次新密碼</span><input id="sp2" type="password" autocomplete="new-password"></label>
     <div id="se" style="color:var(--red);font-size:13px;min-height:20px"></div>
@@ -416,7 +422,7 @@ function renderPwSetup(first){
   $('#sb').onclick = async () => {
     if ($('#sp1').value !== $('#sp2').value) return $('#se').textContent = '兩次輸入的新密碼不一樣';
     $('#sb').disabled = true;
-    try{ await api('admin_setPassword', $('#sp0').value, $('#sp1').value); renderLogin('密碼已設定，請用新密碼登入'); }
+    try{ await api('admin_setPassword', $('#su').value, $('#sp0').value, $('#sp1').value); ls.del('rx_adm'); renderLogin('密碼已更換，請用新密碼登入'); }
     catch(e){ $('#se').textContent = e.message; $('#sb').disabled = false; }
   };
 }
@@ -442,9 +448,11 @@ function renderShell(){
       <button data-tab="products" class="${A.tab === 'products' ? 'on' : ''}">商品</button>
       <button data-tab="stores" class="${A.tab === 'stores' ? 'on' : ''}">藥局資訊</button>
       <button data-tab="settings" class="${A.tab === 'settings' ? 'on' : ''}">設定</button>
+      <button id="lo">登出${(()=>{try{const u=localStorage.getItem('rx_adm_user');return u?'（'+esc(u)+'）':''}catch(e){return ''}})()}</button>
     </div>
   </div></div>
   <div class="wrap" id="view"></div>`;
+  $('#lo').onclick = () => { ls.del('rx_adm'); A.t = null; renderLogin('已登出'); };
   $$('[data-tab]').forEach(b => b.onclick = () => { A.tab = b.dataset.tab; A.introDraft = null; renderShell(); });
   ({ orders:renderOrders, products:renderProducts, stores:renderStores, settings:renderSettings })[A.tab]();
 }
